@@ -16,8 +16,10 @@ services:
       - network
 
   odoo:
-    image: ${ODOO_IMAGE}:${ODOO_VERSION}
-    #build: versions/16.0/.
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${ODOO_IMAGE:-odoo-ee}:${ODOO_VERSION:-18.0}
     restart: unless-stopped
     entrypoint: ["/scripts/entrypoint.sh"]
     depends_on:
