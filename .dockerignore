@@ -1,13 +1,6 @@
 .git
-.gitignore
+.github
+README.md
 .env
-.vscode/
-postgresql/
-datadir/
-log/
-filestore/
-addons/
-config/
-scripts/
 enterprise/.git
 enterprise/.github

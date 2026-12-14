@@ -1,82 +1,54 @@
-# 🚀 docker-odoo
+# docker-odoo-ee · Odoo 20.0 Enterprise
 
-Scripts utilitarios para inicializar, configurar y administrar proyectos Odoo usando Docker Compose.
+Imagen Docker de **Odoo 20.0 Enterprise** basada en la [imagen oficial](https://github.com/odoo/docker), con dependencias extra para la localización argentina (AFIP).
 
----
+Cada versión de Odoo vive en su propia rama (`13.0` … `20.0`). Esta rama solo construye la imagen de 20.0.
 
-## 📜 Scripts disponibles
+## Contenido
 
-| Script              | Descripción                                                                 |
-|---------------------|-----------------------------------------------------------------------------|
-| `pull_addons.sh`    | Ejecuta `git pull` en cada subcarpeta de los addons personalizados          |
-| `update_conf.sh`    | Genera o actualiza el archivo `odoo.conf` incluyendo rutas de addons        |
-| `init_base.sh`      | Inicializa la base de datos instalando solo el módulo `base`                |
-| `update_module.sh`  | Actualiza uno o todos los módulos dentro del contenedor Odoo                |
-| `restart_odoo.sh`   | Reinicia el contenedor de Odoo                                               |
-| `backup_restore.sh` | Gestiona backups y restauraciones de la base de datos                       |
-| `clean_db.sh`       | Elimina o reinicia una base de datos                                         |
-| `clone_repos.sh`    | Clona repositorios de addons desde una lista predefinida                    |
-| `entrypoint.sh`     | Entrypoint personalizado para el arranque automatizado del contenedor       |
-| `docker-compose.yml`| Define la configuración de los servicios Odoo y PostgreSQL                  |
-| `env.example`       | Plantilla de variables necesarias para los scripts (`.env`)                 |
+| Archivo | Para qué |
+|---|---|
+| `enterprise/` | Clon de `odoo/enterprise` (rama `20.0`), **no se commitea**. Se copia a `/mnt/enterprise-addons` |
+| `Dockerfile` | Imagen oficial de Odoo 20.0 + dependencias extra |
+| `requirements.txt` | Paquetes pip extra (agregar acá lo que haga falta) |
+| `entrypoint.sh`, `wait-for-psql.py`, `odoo.conf` | Igual que la imagen oficial |
+| `.github/workflows/docker-build.yml` | Build y push a Docker Hub |
 
----
-
-## ▶️ Orden recomendado de uso
-
-1. **Clonar los repositorios de addons (si aplica)**  
-   ```bash
-   ./clone_repos.sh
-   ```
-
-2. **Actualizar los repositorios con cambios nuevos**  
-   ```bash
-   ./pull_addons.sh
-   ```
-
-3. **Actualizar el archivo de configuración `odoo.conf`**  
-   ```bash
-   ./update_conf.sh
-   ```
-
-4. **Inicializar base de datos con el módulo base (solo si es nuevo proyecto)**  
-   ```bash
-   ./init_base.sh
-   ```
-
-5. **Actualizar módulo principal (o todos)**  
-   ```bash
-   ./update_module.sh nombre_modulo nombre_db
-   ./update_module.sh           # para actualizar todos en la db definida en el .env
-   ```
-
-6. **Reiniciar Odoo si es necesario**  
-   ```bash
-   ./restart_odoo.sh
-   ```
-
----
-
-## 🛠 Post-clonación
-
-Después de clonar este repositorio, asegurate de dar permisos de ejecución a los scripts:
+## Build local
 
 ```bash
-chmod +x *.sh
+git clone --depth 1 -b 20.0 git@github.com:odoo/enterprise.git enterprise
+docker build -t docker-odoo-ee:20.0 .
 ```
 
----
+## Publicación
 
-## 🧪 Archivo de entorno
+El workflow de GitHub Actions es **manual** (Actions → *Build and Push Docker Image* → *Run workflow*) y publica:
 
-Copiá `env.example` a `.env` y modificá las variables necesarias:
+- `<DOCKERHUB_USERNAME>/docker-odoo-ee:20.0`
+- `<DOCKERHUB_USERNAME>/docker-odoo-ee:20.0-<sha>`
+
+Requiere los secrets `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` y `ENTERPRISE_SSH_KEY` (clave SSH privada de una cuenta con acceso a `odoo/enterprise`) en el repo.
+
+> **Licencia:** la imagen contiene código de Odoo Enterprise. El repo de Docker Hub tiene que ser **privado**. Por el mismo motivo el workflow no usa la caché de GitHub Actions (este repo es público).
+
+> `/mnt/enterprise-addons` no es un `VOLUME` a propósito: un volumen anónimo sobrevive a `docker compose up` y dejaría el código Enterprise viejo al actualizar la imagen.
+
+## Uso
 
 ```bash
-cp env.example .env
+docker run -d -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD=odoo -e POSTGRES_DB=postgres --name db postgres:17
+docker run -p 8069:8069 --name odoo --link db:db -t <DOCKERHUB_USERNAME>/docker-odoo-ee:20.0
 ```
 
----
+## Actualizar la versión de Odoo
 
-## 📂 Repositorio
+La nightly se fija con `ODOO_RELEASE` y `ODOO_SHA` en el `Dockerfile`. Para actualizarla:
 
-[github.com/gauchocode/docker-odoo](https://github.com/gauchocode/docker-odoo)
+1. Buscar el `.deb` en `https://nightly.odoo.com/20.0/nightly/deb/`
+2. Calcular el SHA1: `curl -sSL <url-del-deb> | sha1sum`
+3. Actualizar ambos `ARG` en el `Dockerfile`, o pasarlos sin editar:
+
+```bash
+docker build --build-arg ODOO_RELEASE=AAAAMMDD --build-arg ODOO_SHA=<sha1> -t docker-odoo-ee:20.0 .
+```
