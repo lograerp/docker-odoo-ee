@@ -1,14 +1,17 @@
 FROM ubuntu:noble
-MAINTAINER Odoo S.A. <info@odoo.com>
+LABEL maintainer="GauchoCode pjabie@gauchocode.com"
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
-ENV LANG en_US.UTF-8
+# Generate locale C.UTF-8 for postgres and general locale data
+ENV LANG=en_US.UTF-8
 
+# Retrieve the target architecture to install the correct wkhtmltopdf package
 ARG TARGETARCH
 
+# Install some deps, lessc and less-plugin-clean-css, and wkhtmltopdf
+
 RUN apt-get update && \
-    DEBIAN_FRONTEND=noninteractive \
     apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
@@ -17,7 +20,6 @@ RUN apt-get update && \
         gnupg \
         libssl-dev \
         node-less \
-        npm \
         python3-magic \
         python3-num2words \
         python3-odf \
@@ -48,6 +50,7 @@ RUN apt-get update && \
     && apt-get install -y --no-install-recommends ./wkhtmltox.deb \
     && rm -rf /var/lib/apt/lists/* wkhtmltox.deb
 
+# install latest postgresql-client
 RUN echo 'deb http://apt.postgresql.org/pub/repos/apt/ noble-pgdg main' > /etc/apt/sources.list.d/pgdg.list \
     && GNUPGHOME="$(mktemp -d)" \
     && export GNUPGHOME \
@@ -61,35 +64,67 @@ RUN echo 'deb http://apt.postgresql.org/pub/repos/apt/ noble-pgdg main' > /etc/a
     && rm -f /etc/apt/sources.list.d/pgdg.list \
     && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g rtlcss
+# Install rtlcss (on Debian buster)
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends nodejs npm \
+    && npm install -g rtlcss \
+    && apt-get purge --autoremove -y npm \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY ./enterprise /mnt/enterprise-addons
-
-COPY requirements.txt /tmp/requirements.txt
-RUN pip3 install --no-cache-dir --break-system-packages -r /tmp/requirements.txt && rm /tmp/requirements.txt
-
+# Install Odoo
 ENV ODOO_VERSION=18.0
-ARG ODOO_RELEASE=latest
+ARG ODOO_RELEASE=20261112
+ARG ODOO_SHA=cd29eedcd78f286cd0e44958760f1fdaf8927dd3
 RUN curl -o odoo.deb -sSL http://nightly.odoo.com/${ODOO_VERSION}/nightly/deb/odoo_${ODOO_VERSION}.${ODOO_RELEASE}_all.deb \
+    && echo "${ODOO_SHA} odoo.deb" | sha1sum -c - \
     && apt-get update \
     && apt-get -y install --no-install-recommends ./odoo.deb \
     && rm -rf /var/lib/apt/lists/* odoo.deb
 
+# ===== Dependencias extra (localización argentina / AFIP) =====
+ENV PIP_BREAK_SYSTEM_PACKAGES=1
+COPY requirements.txt /tmp/requirements.txt
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        python3-jwt \
+        libxmlsec1 \
+        libxmlsec1-openssl \
+    && pip3 install --no-cache-dir -r /tmp/requirements.txt \
+    && rm -rf /var/lib/apt/lists/* /tmp/requirements.txt \
+    && python3 -c "import jwt, pyafipws, pysimplesoap; print('deps OK')"
+
+# pyafipws escribe su caché (WSDL, tickets de acceso) dentro de su propio
+# paquete; Odoo corre como odoo, así que ese directorio debe ser suyo.
+RUN PYAFIPWS_CACHE="$(python3 -c 'import os, pyafipws; print(os.path.join(os.path.dirname(pyafipws.__file__), "cache"))')" \
+    && mkdir -p "${PYAFIPWS_CACHE}" \
+    && chown -R odoo:odoo "${PYAFIPWS_CACHE}"
+
+# ===== Odoo Enterprise =====
+# ./enterprise es un clon de odoo/enterprise en la rama 18.0 (no está en git).
+COPY --chown=odoo:odoo ./enterprise /mnt/enterprise-addons
+RUN test -f /mnt/enterprise-addons/web_enterprise/__manifest__.py
+
+# Copy entrypoint script and Odoo configuration file
 COPY ./entrypoint.sh /
 COPY ./odoo.conf /etc/odoo/
-COPY wait-for-psql.py /usr/local/bin/wait-for-psql.py
 
-RUN chmod +x /entrypoint.sh /usr/local/bin/wait-for-psql.py \
-    && chown odoo /etc/odoo/odoo.conf \
+# Set permissions and Mount /var/lib/odoo to allow restoring filestore and /mnt/extra-addons for users addons
+RUN chown odoo /etc/odoo/odoo.conf \
     && mkdir -p /mnt/extra-addons \
     && chown -R odoo /mnt/extra-addons \
-    && chown -R odoo /mnt/enterprise-addons
-VOLUME ["/var/lib/odoo", "/mnt/extra-addons", "/mnt/enterprise-addons"]
+    && mkdir -p /var/lib/odoo/sessions \
+    && chown -R odoo:odoo /var/lib/odoo
+VOLUME ["/var/lib/odoo", "/mnt/extra-addons"]
 
+# Expose Odoo services
 EXPOSE 8069 8071 8072
 
+# Set the default config file
 ENV ODOO_RC=/etc/odoo/odoo.conf
 
+COPY wait-for-psql.py /usr/local/bin/wait-for-psql.py
+
+# Set default user when running the container
 USER odoo
 
 ENTRYPOINT ["/entrypoint.sh"]
